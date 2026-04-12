@@ -1,5 +1,5 @@
 # qFFT
-It's a q-linearized polys' FFT python version. 
+It's a q-linearized polys' FFT python recursive version. 
 
 Code simply programs how the q-FFT algorithm in paper runs. 
 
