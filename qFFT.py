@@ -34,10 +34,9 @@ class LinearizedPolynomialFFT:
         
         # Construct the working field
         print(f"Constructing working field GF({q}^{m})...")
-        if m >= 128 and q == 2:
-            self.F = galois.GF(q**m, irreducible_poly=galois.primitive_poly(q, m), repr='int')
-        else:
-            self.F = galois.GF(q**m, repr='int')
+        
+        self.F = galois.GF(q**m, irreducible_poly=galois.primitive_poly(q, m), repr='int')
+      
 
         print(f"Working field F_{{q^{m}}} constructed, size: {self.F.order}")
         
