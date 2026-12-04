@@ -1,215 +1,210 @@
-"""
-Please ensure the galois library is installed before running:
-pip install galois
-"""
+"""Forward q-FFT for linearized polynomials, with a pointwise timing comparison."""
 
-import galois
+import argparse
+import csv
 import random
-import time
-import math
+import sys
+from contextlib import ExitStack
+from statistics import median
+from time import perf_counter
+
 
 class LinearizedPolynomialFFT:
-    """
-    Implements FFT for q-linear polynomials based on the recursive divide-and-conquer algorithm from Section 5 of the paper.
-    Requires n = 2^r and n | m.
-    """
+    """Evaluate sum(a[i] * X**(q**i)) on the ordered quadratic-tower basis."""
 
     def __init__(self, q: int, m: int, r: int):
-        """
-        Parameters:
-            q: Prime power, base field size.
-            m: Extension field exponent, F_{q^m} is the working field.
-            r: Satisfies 2^r = n, with n dividing m.
-        """
-        self.q = q
-        self.m = m
-        self.r = r
-        self.n = 1 << r                     # 2^r
-        
-        # Check divisibility condition
-        if self.n > m:
-            raise ValueError(f"n={self.n} must not be greater than m={m}")
-        if m % self.n != 0:
-            raise ValueError(f"m={m} must be divisible by n={self.n}")
-        
-        # Construct the working field
-        print(f"Constructing working field GF({q}^{m})...")
-        
-        self.F = galois.GF(q**m, irreducible_poly=galois.primitive_poly(q, m), repr='int')
-      
+        import galois
 
-        print(f"Working field F_{{q^{m}}} constructed, size: {self.F.order}")
-        
-        # Generate λ list
-        print("Generating λ list...")
+        if q < 2 or not galois.is_prime_power(q):
+            raise ValueError("q must be a prime power")
+        if r < 0 or m < 1:
+            raise ValueError("r must be nonnegative and m must be positive")
+        self.q, self.m, self.r, self.n = q, m, r, 1 << r
+        if m % self.n:
+            raise ValueError(f"n={self.n} must divide m={m}")
+
+        if m > 1 and galois.is_prime(q):
+            # Keep the public implementation's field representation for prime q.
+            modulus = galois.primitive_poly(q, m)
+            self.F = galois.GF(q**m, irreducible_poly=modulus, repr='int')
+        else:
+            self.F = galois.GF(q**m, repr='int')
         self.lambdas = self._generate_lambdas()
-        
-        # Generate evaluation point set
-        print("Generating evaluation point set...")
         self.points = self._generate_points()
-        
-        print(f"Initialization complete, n={self.n}, r={self.r}")
 
     def _generate_lambdas(self):
-        """
-        Generate λ elements satisfying λ_l ∈ F_{q^{2^l}} \ F_{q^{2^{l-1}}}
-        """
-        lambdas = []
-        
-        for l in range(1, self.r + 1):
-            exp = 1 << l           # 2^l
-            sub_exp = 1 << (l-1)   # 2^{l-1}
-            
-            # Check subfield condition
-            if self.m % exp != 0:
-                raise ValueError(f"m={self.m} must be divisible by 2^{l}={exp}")
-            
-            # Compute q^{2^l} and q^{2^{l-1}}
-            q_exp = self.q ** exp
-            q_sub_exp = self.q ** sub_exp
-            
-            # Obtain primitive element of the working field
-            primitive = self.F.primitive_element
-            
-            # Compute generator of F_{q^{2^l}}
-            exponent = (self.F.order - 1) // (q_exp - 1)
-            generator = primitive ** exponent
-            
-            # Ensure generator is not in F_{q^{2^{l-1}}}
-            while generator ** q_sub_exp == generator:
-                # Square to step out of the subfield
-                generator = generator ** 2
-            
-            lambdas.append(generator)
-            print(f"  λ_{l} generated successfully, order: {generator.multiplicative_order()}")
-        
-        return lambdas  # Order: λ_1, λ_2, ..., λ_r
+        # A generator of each subfield's multiplicative group lies outside
+        # the preceding proper subfield. This requires no order factorization.
+        primitive = self.F.primitive_element
+        return [primitive ** ((self.F.order - 1) // (self.q ** (1 << level) - 1))
+                for level in range(1, self.r + 1)]
 
     def _generate_points(self):
-        """
-        Generate evaluation point set A_r = { λ_1^{e_1} λ_2^{e_2} ... λ_r^{e_r} | e_i ∈ {0,1} }
-        """
-        points = []
-        for idx in range(self.n):
-            prod = self.F(1)
-            # Binary representation of idx determines whether each λ is selected
-            for i in range(self.r):
-                if (idx >> i) & 1:
-                    prod *= self.lambdas[i]  # lambdas order is λ_1, λ_2, ..., λ_r
-            points.append(prod)
+        # Appending the new half preserves the original mask ordering.
+        points = [self.F(1)]
+        for lam in self.lambdas:
+            points.extend([lam * x for x in points])
         return points
 
-    def evaluate(self, coeffs):
-        """
-        Multi-point evaluation: evaluate the q-linear polynomial F(x) = Σ f_i x^{q^i} on the point set A_r.
-        """
+    def _check_coeffs(self, coeffs):
         if len(coeffs) != self.n:
-            raise ValueError(f"Number of coefficients should be {self.n}")
-        
-        # Recursive FFT call
+            raise ValueError(f"Expected {self.n} coefficients, received {len(coeffs)}")
+
+    def evaluate(self, coeffs):
+        """Evaluate the polynomial at all n points by the recursive q-FFT."""
+        self._check_coeffs(coeffs)
         return self._fft(coeffs, self.lambdas, self.q, self.m)
 
     def _fft(self, coeffs, lambdas, q, m):
-        """
-        Recursive FFT algorithm
-        coeffs: Coefficient list for the current layer
-        lambdas: List of λ values to be used from this layer onward
-        q: Current field's q
-        m: Current field's exponent
-        """
-        n = len(coeffs)
-        
-        if n == 1:
+        if len(coeffs) == 1:
             return [coeffs[0]]
-        
-        half = n // 2
-        lam = lambdas[0]  # Current layer's λ
-        
-        # Split coefficients
-        f_even = coeffs[0::2]   # Even indices: f_0, f_2, f_4, ...
-        f_odd = coeffs[1::2]    # Odd indices: f_1, f_3, f_5, ...
-        
-        # Transform the odd part: f_odd[i] becomes f_odd[i]^{q^{m-1}}
-        f_odd_transformed = [c ** (q ** (m - 1)) for c in f_odd]
-        
-        # Recursive calls (note: the next layer's field is F_{q^2}^{m/2})
-        # According to the paper, q becomes q^2, m becomes m/2
-        y_even = self._fft(f_even, lambdas[1:], q**2, m//2)
-        y_odd = self._fft(f_odd_transformed, lambdas[1:], q**2, m//2)
-        
-        # Combine results
-        result = []
+        inverse_frobenius = q ** (m - 1)
+        odd_coeffs = [a ** inverse_frobenius for a in coeffs[1::2]]
+        even = self._fft(coeffs[::2], lambdas[1:], q*q, m//2)
+        odd = self._fft(odd_coeffs, lambdas[1:], q*q, m//2)
+
+        lam = lambdas[0]
         lam_q = lam ** q
-        
-        for i in range(half):
-            # According to the paper's formula
-            result.append(y_even[i] + (y_odd[i] ** q))
-            result.append(lam * y_even[i] + lam_q * (y_odd[i] ** q))
-        
+        result = []
+        for u, v in zip(even, odd):
+            twisted = v ** q
+            result.append(u + twisted)
+            result.append(lam * u + lam_q * twisted)
         return result
 
+    def pointwise_evaluate(self, coeffs):
+        """Direct evaluation using successive q-th powers (squaring when q=2)."""
+        self._check_coeffs(coeffs)
+        remaining = coeffs[1:]
+        values = []
+        for x in self.points:
+            power = x
+            total = coeffs[0] * power
+            for a in remaining:
+                power = power * power if self.q == 2 else power ** self.q
+                total = total + a * power
+            values.append(total)
+        return values
+
     def brute_force_evaluate(self, coeffs):
-        """
-        Brute force evaluation for verification
-        """
+        """Original independent-power reference, also usable on shorter inputs."""
         results = []
-        for alpha in self.points:
-            value = self.F(0)
+        for x in self.points:
+            total = self.F(0)
             for i, coeff in enumerate(coeffs):
-                value += coeff * (alpha ** (self.q ** i))
-            results.append(value)
+                total = total + coeff * (x ** (self.q ** i))
+            results.append(total)
         return results
 
 
-# ------------------- Test Code -------------------
-if __name__ == "__main__":
-    # Test case
-    print("="*60)
-    print("Test Case 1: q=2, m=128, r=7 (n=128)")
-    print("="*60)
-    
-    q, m, r = 2, 128, 7
+def _prepare_case(backend, q, m, n, seed):
+    if backend == 'ntl':
+        from qfft_native import NativeBenchmarkField
+        case = NativeBenchmarkField(q, m, n, seed)
+        return case.evaluate_fft, case.evaluate_pointwise
+
+    transform = LinearizedPolynomialFFT(q, m, n.bit_length() - 1)
+    rng = random.Random(seed)
+    coeffs = [transform.F(rng.randrange(transform.F.order)) for _ in range(n)]
+    return lambda: transform.evaluate(coeffs), lambda: transform.pointwise_evaluate(coeffs)
+
+
+def _verify(outputs, n):
+    fft, pointwise = outputs
+    if len(fft) != n or len(pointwise) != n:
+        raise RuntimeError(f"Expected {n} outputs from each evaluator")
+    for index, (a, b) in enumerate(zip(fft, pointwise)):
+        if a != b:
+            raise RuntimeError(f"q-FFT and pointwise evaluation disagree at index {index} (n={n})")
+
+
+def _benchmark(args, n, writer):
+    m = n if args.m is None else args.m
+    start = perf_counter()
+    methods = _prepare_case(args.backend, args.q, m, n, args.seed)
+    setup = perf_counter() - start
+    samples = [[], []]
+    for run in range(-args.warmups, args.repeats):
+        outputs = [None, None]
+        times = [0.0, 0.0]
+        # Alternate the order so one method is not always timed first.
+        for method in (run % 2, 1 - run % 2):
+            start = perf_counter()
+            outputs[method] = methods[method]()
+            times[method] = perf_counter() - start
+        _verify(outputs, n)
+        del outputs
+        if run >= 0:
+            for sample, elapsed in zip(samples, times):
+                sample.append(elapsed)
+            if writer:
+                _write_row(writer, args, n, m, run+1, setup, times)
+    timings = [median(values) for values in samples]
+    if writer:
+        _write_row(writer, args, n, m, 'median', setup, timings)
+    fft, direct = timings
+    print(f"{n:>7} {m:>7} {setup:>10.6f} {fft:>12.6f} {direct:>13.6f} "
+          f"{direct/fft:>9.2f}x {n:>7}/{n}", flush=True)
+
+
+def _write_row(writer, args, n, m, trial, setup, times):
+    fft, direct = times
+    writer.writerow([args.backend, args.q, m, n, args.seed, args.warmups, trial,
+                     f'{setup:.9f}', f'{fft:.9f}', f'{direct:.9f}', f'{direct/fft:.6f}', n])
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ['parallel']:
+        try:
+            from reviewer_benchmark.run import main as parallel_benchmark
+        except ModuleNotFoundError as exc:
+            raise SystemExit('The parallel benchmark needs the reviewer_benchmark directory '
+                             'from the complete update package.') from exc
+        return parallel_benchmark(argv[1:])
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog='On Apple M4, use "python qFFT.py parallel --help" for the archived '
+               'eight-worker experiment.')
+    parser.add_argument('--sizes', type=int, nargs='+', default=[128], metavar='N',
+                        help='power-of-two transform lengths (default: 128)')
+    parser.add_argument('--m', type=int, help='fixed extension degree (default: m=n for each size)')
+    parser.add_argument('--q', type=int, default=2, help='base field order (default: 2)')
+    parser.add_argument('--backend', choices=['galois','ntl'], default='galois')
+    parser.add_argument('--repeats', type=int, default=3, help='timed repetitions (default: 3)')
+    parser.add_argument('--warmups', type=int, default=1, help='untimed repetitions (default: 1)')
+    parser.add_argument('--seed', type=int, default=1, help='coefficient seed (default: 1)')
+    parser.add_argument('--csv', metavar='FILE', help='write individual trials and medians to FILE')
+    args = parser.parse_args(argv)
+    if args.repeats < 1 or args.warmups < 0:
+        parser.error('repeats must be positive and warmups must be nonnegative')
+    if not 0 <= args.seed < (1 << 64):
+        parser.error('seed must be a nonnegative 64-bit integer')
+    if any(n < 1 or n & (n-1) for n in args.sizes):
+        parser.error('each transform length must be a positive power of two')
+    if args.m is not None and (args.m < 1 or any(args.m % n for n in args.sizes)):
+        parser.error('each transform length must divide m')
+    if args.backend == 'ntl' and (args.q != 2 or (args.m is not None and args.m & (args.m-1))):
+        parser.error('the binary NTL backend requires q=2 and power-of-two m')
     try:
-        fft_tool = LinearizedPolynomialFFT(q, m, r)
-        print(f"Evaluation point set: {fft_tool.points}")
-        print(f"λ list (λ_1,...,λ_{r}): {fft_tool.lambdas}")
-        
-        # Randomly generate polynomial coefficients
-        n = fft_tool.n
-        coeffs = [fft_tool.F.Random() for _ in range(n)]
-        print(f"\nOriginal coefficients: {coeffs}")
-        
-        # FFT evaluation
-        import time
-        start = time.time()
-        evals_fft = fft_tool.evaluate(coeffs)
-        fft_time = time.time() - start
-        
-        # Brute force evaluation
-        start = time.time()
-        evals_brute = fft_tool.brute_force_evaluate(coeffs)
-        brute_time = time.time() - start
-        
-        print(f"\nFFT time: {fft_time:.6f}s")
-        print(f"Brute force time: {brute_time:.6f}s")
-        print(f"Speedup: {brute_time/fft_time:.2f}x")
-        
-        # Verify results
-        print("\nVerification results:")
-        all_correct = True
-        for i, (fft_val, brute_val) in enumerate(zip(evals_fft, evals_brute)):
-            if fft_val != brute_val:
-                print(f"  Point {i}: FFT={fft_val}, Brute={brute_val} ❌")
-                all_correct = False
-            elif i < 5:  # Print only first 5
-                print(f"  Point {i}: {fft_val} ✅")
-        
-        if all_correct:
-            print("\n✅ All results verified correctly!")
-        else:
-            print("\n❌ Errors found in results")
-            
-    except Exception as e:
-        print(f"Error: {e}")
-        import traceback
-        traceback.print_exc()
+        with ExitStack() as stack:
+            writer = None
+            if args.csv:
+                handle = stack.enter_context(open(args.csv, 'w', newline='', encoding='utf-8'))
+                writer = csv.writer(handle)
+                writer.writerow(['backend','q','m','n','seed','warmups','trial','setup_s',
+                                 'qfft_s','pointwise_s','speedup','verified_points'])
+            print(f'backend={args.backend}  q={args.q}  seed={args.seed}  '
+                  f'warmups={args.warmups}  repeats={args.repeats}  times in seconds (median)')
+            print(f'{"n":>7} {"m":>7} {"setup":>10} {"q-FFT":>12} {"pointwise":>13} '
+                  f'{"speedup":>10} {"verified":>12}', flush=True)
+            for n in args.sizes:
+                _benchmark(args, n, writer)
+                if writer:
+                    handle.flush()
+    except (ValueError, OSError, ImportError, RuntimeError) as exc:
+        parser.exit(1, f'qFFT: {exc}\n')
+
+
+if __name__ == '__main__':
+    main()
