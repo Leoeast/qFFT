@@ -19,9 +19,9 @@ From the directory containing `qFFT.py`, use the virtual environment created abo
 python.exe  qFFT.py
 ```
 
-The benchmark uses `q=2`, `m=1024`, `r=10`, and `n=1024`. The script has no command-line options. To run another benchmark, edit `q, m, r` in the main block.
+The benchmark uses `q=2`, `m=128`, `r=7`, and `n=128`. The script has no command-line options. To run another benchmark, edit `q, m, r` in the main block.
 
-A successful run prints `All 1024 results verified correctly!`. A mismatch raises `RuntimeError`.
+A successful run prints `All 128 results verified correctly!`. A mismatch raises `RuntimeError`.
 
 ## Compare evaluation times
 
