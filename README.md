@@ -1,10 +1,10 @@
 # Running and testing the q-FFT
 
-[qFFT.py](./qFFT.py) evaluates a linearized polynomial $f(X)=\sum_{i=0}^{n-1} a_i X^{q^i}$ at $n$ ordered tower-basis points in $\mathbb{F}_{q^m}$. The benchmark runs the recursive q-FFT and a direct evaluator on the same randomly generated coefficients.
+[qFFT.py](./qFFT.py) evaluates a linearized polynomial at ordered tower-basis points in `GF(q**m)`. The benchmark compares an iterative q-FFT and direct evaluation on the same polynomial.
 
 ## Set up the Python environment
 
-The default benchmark and the eight-point example below were verified on 64-bit Windows with Python 3.12.11 and these package versions.
+The small correctness checks for this script were run on 64-bit Windows with Python 3.12.11 and these package versions.
 
 | Package | Tested version |
 | --- | --- |
@@ -26,28 +26,32 @@ python -m venv .venv
 
 The last command should print `2.2.6 0.4.11`. If you run from an editor, select `.venv\Scripts\python.exe` as its Python interpreter. On the machine used for testing, the default Python 3.12 environment failed during `import galois` because it loaded NumPy 1.21.6. Running with the virtual environment's interpreter resolved that error.
 
-## Run a correctness check
+The installation command needs access to a package index or a local wheel directory. If pip reports a proxy or connection error before "No matching distribution found", check the connection or package index first. After installation, confirm that both the dependency check and the import command succeed before running the benchmark.
 
-Use the same interpreter to run the script. UTF-8 mode handles the Greek letters and check marks in its output.
+## Run the default benchmark
+
+From the directory containing `qFFT.py`, use the virtual environment created above.
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 -u .\qFFT.py
 ```
 
-Python 3.12 may print an `invalid escape sequence` warning from a docstring. The tested script continued through verification.
+The benchmark uses `q=2`, `m=1024`, `r=10`, and `n=1024`, with random coefficients generated using seed 1. The script has no command-line options. To run another benchmark, edit `q, m, r` in the main block or use the Python interface below.
 
-The script runs one hardcoded case with $q=2$, $m=128$, and $r=7$. It generates $n=2^r=128$ evaluation points and samples 128 coefficients from $\mathbb{F}_{2^{128}}$ without setting a seed. The script defines no command-line options. To try other settings, use the Python interface below or edit the benchmark parameters in the script.
-
-The script compares the two result lists in order using `zip`. It prints every mismatch and shows matching values only at indices 0 through 4. A run with no mismatches prints `All results verified correctly!`. The check has no separate length assertion. Mismatches and exceptions caught by the benchmark are reported in the output without an explicit nonzero exit status, so read the printed result when checking correctness.
+The script reports timings for the primitive polynomial search, field construction, lambda generation, and point generation. The 1024-point case may take time, including before the evaluation timers start. A successful run prints `All 1024 results verified correctly!`. A mismatch raises `RuntimeError`. The current default benchmark was reviewed against the source. It was not timed for this README.
 
 ## Compare evaluation times
 
-The same run times each evaluation call once using `time.time()`, with the FFT first. Field construction, point generation, and coefficient generation take place before the timers start.
-
 | Output | How to read it |
 | --- | --- |
-| `FFT time` | Elapsed seconds for one call to `evaluate(coeffs)`. |
-| `Brute force time` | Elapsed seconds for one call to `brute_force_evaluate(coeffs)`. For each point $\alpha$ and coefficient $a_i$, it computes $a_i\alpha^{q^i}$ directly and sums the terms in the working field. |
-| `Speedup` | Brute force time divided by FFT time. For example, `2.00x` means the FFT call took half as long in that run. |
+| `FFT time` | One call to `evaluate(coeffs)`, including the first build of the FFT lookup tables. A later call on the same transform can reuse them. |
+| `Optimized direct time` | One call to `direct_evaluate(coeffs)`, including its own table construction. |
+| `Speedup` | Optimized direct evaluation time divided by FFT time. A value above `1.00x` indicates a faster FFT in that run. |
 
-There are no warm-ups, repeated trials, or CSV output. First-call overhead can affect the timings. 
+Common field, point, and coefficient setup are outside both evaluation timers. The benchmark runs the FFT first and measures each method once. First-call overhead and run-to-run variation can affect the ratio.
+
+For `q=2`, the FFT uses byte lookup tables and XOR for fixed Frobenius powers and multiplication by the fixed factors at each level. The direct evaluator computes successive powers by squaring and builds a multiplication table for each nonzero coefficient, reusing that table across points. It still sums terms point by point. `brute_force_evaluate(coeffs)` is available as a reference using ordinary `galois` arithmetic and successive powers.
+
+With odd prime values of `q`, the FFT uses the general iterative path and `direct_evaluate(coeffs)` calls `brute_force_evaluate(coeffs)`. The binary lookup-table path applies to `q=2`.
+
+
