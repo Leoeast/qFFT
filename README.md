@@ -1,6 +1,6 @@
 # Running and testing the q-FFT
 
-[qFFT.py](./qFFT.py) evaluates a linearized polynomial at ordered tower-basis points in $`GF(q**m)`$. The benchmark compares an iterative q-FFT and direct evaluation on the same polynomial.
+[qFFT.py](./qFFT.py) evaluates a linearized polynomial at ordered tower-basis points in $`GF(q^m)`$. The benchmark compares an iterative q-FFT and direct evaluation on the same polynomial.
 
 ## Set up the Python environment
 
