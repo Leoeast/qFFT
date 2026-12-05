@@ -1,40 +1,39 @@
 # Running and testing the q-FFT
 
-[`qFFT.py`](./qFFT.py) evaluates a linearized polynomial $f(X)=\sum_{i=0}^{n-1} a_i X^{q^i}$ at $n$ ordered tower-basis points in $\mathbb{F}_{q^m}$. The benchmark runs the recursive q-FFT and a pointwise evaluator on the same coefficients and points. For $q=2$, the pointwise algorithm obtains $x,x^2,x^4,\ldots$ by successive squaring.
+[qFFT.py](./qFFT.py) evaluates a linearized polynomial $f(X)=\sum_{i=0}^{n-1} a_i X^{q^i}$ at $n$ ordered tower-basis points in $\mathbb{F}_{q^m}$. The benchmark runs the recursive q-FFT and a direct evaluator on the same randomly generated coefficients.
 
 ## Run a correctness check
 
-From the directory containing the timing-enabled `qFFT.py`, run the following commands on macOS or Linux. The default backend uses Python and the `galois` package.
+From the directory containing `qFFT.py`, use Python 3 and install the `galois` package. With a virtual environment activated, run
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install "galois==0.4.12"
-python qFFT.py --sizes 8 --m 16 --warmups 0 --repeats 1
+python -m pip install galois
+python qFFT.py
 ```
 
-The last column should read **`8/8`**. The script compares every output in order and exits with an error at the first mismatch. Use this small run to check the installation. The timing example below includes a warm-up before measurements.
+The script runs one hardcoded case with $q=2$, $m=128$, and $r=7$. It generates $n=2^r=128$ evaluation points and samples 128 coefficients from $\mathbb{F}_{2^{128}}$ without setting a seed. The script defines no command-line options. To try other settings, use the Python interface below or edit the benchmark parameters in the script.
+
+The script compares the two result lists in order using `zip`. It prints every mismatch and shows matching values only at indices 0 through 4. A run with no mismatches prints `All results verified correctly!`. The check has no separate length assertion. Mismatches and exceptions caught by the benchmark are reported in the output without an explicit nonzero exit status, so read the printed result when checking correctness.
 
 ## Compare evaluation times
 
-```sh
-python qFFT.py --sizes 8 16 32 --m 32 --warmups 1 --repeats 3 --seed 1 --csv timings.csv
-```
-
-This compares three transform lengths in the same field, $\mathbb F_{2^{32}}$. Each $n$ must be a positive power of two dividing $m$. Omit `--m` to use $m=n$ for each row. The script alternates the order of the two methods and checks their outputs after every warm-up and measured trial.
+The same run times each evaluation call once using `time.time()`, with the FFT first. Field construction, point generation, and coefficient generation take place before the timers start.
 
 | Output | How to read it |
 | --- | --- |
-| `setup` | Seconds spent preparing the field, evaluation points and coefficients, measured once per size. |
-| `q-FFT`, `pointwise` | Median elapsed seconds per full evaluation across timed trials. Each timer covers only the evaluation call. |
-| `speedup` | Pointwise median divided by q-FFT median. For example, `2.00x` means the q-FFT took half as long. |
-| `verified` | Number of matching evaluations out of $n$. The final row of this example should show `32/32`. |
+| `FFT time` | Elapsed seconds for one call to `evaluate(coeffs)`. |
+| `Brute force time` | Elapsed seconds for one call to `brute_force_evaluate(coeffs)`. For each point $\alpha$ and coefficient $a_i$, it computes $a_i\alpha^{q^i}$ directly and sums the terms in the working field. |
+| `Speedup` | Brute force time divided by FFT time. For example, `2.00x` means the FFT call took half as long in that run. |
 
-`timings.csv` contains one row per measured trial and one median row per size. When reporting results, record the backend, hardware, Python version, field parameters, seed, warm-ups and repetition count. Run `python qFFT.py --help` for all timing options.
+There are no warm-ups, repeated trials, or CSV output. First-call overhead can affect the timings. The $2^{128}$-element working field and repeated exponentiation may make the default run slow. This README was checked against the source. The benchmark and the example below were not run, so runtime, speedup, and successful verification are unconfirmed.
 
 ## Evaluate your own polynomial
 
-The Python interface accepts coefficients in increasing order of $q$-degree. Supply exactly $n=2^r$ field elements, padding unused coefficients with field zeros. This example evaluates $f(X)=X^2$ at eight points and checks the result against both the known formula and the pointwise evaluator.
+`LinearizedPolynomialFFT(q, m, r)` uses $q$ as the base field size, $m$ as the extension degree, and a nonnegative integer $r$ to set $n=2^r$. Use a positive integer $m$ with $n\le m$ and $n\mid m$. The constructor explicitly checks both conditions. The mathematical parameter $q$ is a prime power. The constructor delegates field construction to `galois` using `galois.primitive_poly(q, m)`. Compatibility with non-prime values of $q$ is unverified.
+
+Supply coefficients in increasing order of $q$-degree as elements of `transform.F`. Pad unused coefficients with field zeros. `evaluate(coeffs)` requires exactly $n$ coefficients. `brute_force_evaluate(coeffs)` sums over the supplied coefficients and does not check their count. Both methods return values in the order of `transform.points`.
+
+This example sets up $f(X)=X^2$ at eight points and checks the FFT result against the known formula and direct evaluation.
 
 ```python
 from qFFT import LinearizedPolynomialFFT
@@ -44,5 +43,5 @@ F = transform.F
 coeffs = [F(0), F(1)] + [F(0)] * (transform.n - 2)
 values = transform.evaluate(coeffs)
 assert values == [x * x for x in transform.points]
-assert values == transform.pointwise_evaluate(coeffs)
+assert values == transform.brute_force_evaluate(coeffs)
 ```
