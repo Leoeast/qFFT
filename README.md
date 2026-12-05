@@ -51,9 +51,3 @@ The same run times each evaluation call once using `time.time()`, with the FFT f
 | `Speedup` | Brute force time divided by FFT time. For example, `2.00x` means the FFT call took half as long in that run. |
 
 There are no warm-ups, repeated trials, or CSV output. First-call overhead can affect the timings. 
-F = transform.F
-coeffs = [F(0), F(1)] + [F(0)] * (transform.n - 2)
-values = transform.evaluate(coeffs)
-assert values == [x * x for x in transform.points]
-assert values == transform.brute_force_evaluate(coeffs)
-```
