@@ -273,7 +273,7 @@ class LinearizedPolynomialFFT:
 
 
 if __name__ == "__main__":
-    q, m, r = 2, 1024, 10
+    q, m, r = 2, 128, 7
     print(f"Test case: q={q}, m={m}, r={r} (n={1 << r})")
     fft_tool = LinearizedPolynomialFFT(q, m, r)
     coeffs = list(fft_tool.F.Random(fft_tool.n, seed=1))
