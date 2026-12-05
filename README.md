@@ -25,13 +25,13 @@ The same run times each evaluation call once using `time.time()`, with the FFT f
 | `Brute force time` | Elapsed seconds for one call to `brute_force_evaluate(coeffs)`. For each point $\alpha$ and coefficient $a_i$, it computes $a_i\alpha^{q^i}$ directly and sums the terms in the working field. |
 | `Speedup` | Brute force time divided by FFT time. For example, `2.00x` means the FFT call took half as long in that run. |
 
-There are no warm-ups, repeated trials, or CSV output. First-call overhead can affect the timings. The $2^{128}$-element working field and repeated exponentiation may make the default run slow. This README was checked against the source. The benchmark and the example below were not run, so runtime, speedup, and successful verification are unconfirmed.
+There are no warm-ups, repeated trials, or CSV output. First-call overhead can affect the timings. The $2^128$-element working field and repeated exponentiation may make the default run slow. This README was checked against the source. The benchmark and the example below were not run, so runtime, speedup, and successful verification are unconfirmed.
 
 ## Evaluate your own polynomial
 
 `LinearizedPolynomialFFT(q, m, r)` uses $q$ as the base field size, $m$ as the extension degree, and a nonnegative integer $r$ to set $n=2^r$. Use a positive integer $m$ with $n\le m$ and $n\mid m$. The constructor explicitly checks both conditions. The mathematical parameter $q$ is a prime power. The constructor delegates field construction to `galois` using `galois.primitive_poly(q, m)`. Compatibility with non-prime values of $q$ is unverified.
 
-Pass elements of transform.F in order $[a_0, a_1, ...]$, where $a_i$ multiplies $X^{q^i}$. evaluate(coeffs) requires exactly $n=2^r$ entries. Use transform.F(0) for missing terms and to pad the list. `brute_force_evaluate(coeffs)` sums over the supplied coefficients and does not check their count. Both methods return values in the order of `transform.points`.
+Pass elements of transform.F in order $[a_0, a_1, ...]$, where $a_i$ multiplies $X^{q^i}$. `evaluate(coeffs)` requires exactly $n=2^r$ entries. Use transform.F(0) for missing terms and to pad the list. `brute_force_evaluate(coeffs)` sums over the supplied coefficients and does not check their count. Both methods return values in the order of `transform.points`.
 
 This example sets up $f(X)=X^2$ at eight points and checks the FFT result against the known formula and direct evaluation.
 
