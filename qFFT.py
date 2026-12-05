@@ -55,37 +55,29 @@ class LinearizedPolynomialFFT:
         if m % self.n != 0:
             raise ValueError(f"m={m} must be divisible by n={self.n}")
         
-        # Construct the working field
-        print(f"Constructing working field GF({q}^{m})...")
         
-        started = time.perf_counter()
         if m == 1:
             self.F = galois.GF(q, repr='int')
         else:
             polynomial = galois.primitive_poly(q, m)
-            print(f"Primitive polynomial: {time.perf_counter() - started:.3f}s")
-            started = time.perf_counter()
             self.F = galois.GF(q**m, irreducible_poly=polynomial, repr='int')
-        print(f"Field construction: {time.perf_counter() - started:.3f}s")
+        
       
 
-        print(f"Working field F_{{q^{m}}} constructed, size: {self.F.order}")
+        
         
         self._binary_modulus = int(self.F.irreducible_poly) if q == 2 else None
 
         # Generate λ list
-        print("Generating λ list...")
-        started = time.perf_counter()
         self.lambdas = self._generate_lambdas()
-        print(f"Lambda generation: {time.perf_counter() - started:.3f}s")
+  
         
         # Generate evaluation point set
-        print("Generating evaluation point set...")
-        started = time.perf_counter()
         self.points = self._generate_points()
-        print(f"Point generation: {time.perf_counter() - started:.3f}s")
-        
-        print(f"Initialization complete, n={self.n}, r={self.r}")
+
+        print(f"Initialization complete")
+
+
 
     def _generate_lambdas(self):
         """
@@ -119,7 +111,6 @@ class LinearizedPolynomialFFT:
             
             lambdas.append(generator)
             # A primitive element raised to this exponent has order q_exp - 1.
-            print(f"  λ_{l} generated successfully, order: {q_exp - 1}")
         
         return lambdas  # Order: λ_1, λ_2, ..., λ_r
 
@@ -287,17 +278,17 @@ if __name__ == "__main__":
     fft_tool = LinearizedPolynomialFFT(q, m, r)
     coeffs = list(fft_tool.F.Random(fft_tool.n, seed=1))
 
-    print("Running FFT (including FFT-specific precomputation)...")
+    
     start = time.perf_counter()
     evals_fft = fft_tool.evaluate(coeffs)
     fft_time = time.perf_counter() - start
     print(f"FFT time: {fft_time:.6f}s")
 
-    print("Running optimized direct evaluation (including direct-specific precomputation)...")
+    
     start = time.perf_counter()
     evals_brute = fft_tool.direct_evaluate(coeffs)
     brute_time = time.perf_counter() - start
-    print(f"Optimized direct time: {brute_time:.6f}s")
+    print(f"direct time: {brute_time:.6f}s")
     print(f"Speedup: {brute_time / fft_time:.2f}x")
 
     if evals_fft != evals_brute:
