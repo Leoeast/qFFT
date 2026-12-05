@@ -4,15 +4,12 @@
 
 ## Set up the Python environment
 
-You can run code with these packages.
+You can set up environment with 
+```powershell
+python.exe -m pip install "galois==0.4.11"
+```
 
-| Package | Tested version |
-| --- | --- |
-| `galois` | `0.4.11` |
-| `numpy` | `2.2.6` |
-| `numba` | `0.61.2` |
-| `llvmlite` | `0.44.0` |
-| `typing_extensions` | `4.14.1` |
+
 
 ## Run the default benchmark
 
