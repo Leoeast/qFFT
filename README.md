@@ -25,9 +25,5 @@ A successful run prints `All 1024 results verified correctly!`. A mismatch raise
 
 ## Compare evaluation times
 
-| Output | How to read it |
-| --- | --- |
-| `FFT time` | One call to `evaluate(coeffs)`, including the first build of the FFT lookup tables. A later call on the same transform can reuse them. |
-| `direct time` | One call to `direct_evaluate(coeffs)`, including its own table construction. |
-| `Speedup` | Optimized direct evaluation time divided by FFT time. A value above `1.00x` indicates a faster FFT in that run. |
+Code outputs FFT time, direct time and Speedup.
 
