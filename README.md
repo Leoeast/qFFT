@@ -31,7 +31,7 @@ There are no warm-ups, repeated trials, or CSV output. First-call overhead can a
 
 `LinearizedPolynomialFFT(q, m, r)` uses $q$ as the base field size, $m$ as the extension degree, and a nonnegative integer $r$ to set $n=2^r$. Use a positive integer $m$ with $n\le m$ and $n\mid m$. The constructor explicitly checks both conditions. The mathematical parameter $q$ is a prime power. The constructor delegates field construction to `galois` using `galois.primitive_poly(q, m)`. Compatibility with non-prime values of $q$ is unverified.
 
-Supply coefficients in increasing order of $q$-degree as elements of `transform.F`. Pad unused coefficients with field zeros. `evaluate(coeffs)` requires exactly $n$ coefficients. `brute_force_evaluate(coeffs)` sums over the supplied coefficients and does not check their count. Both methods return values in the order of `transform.points`.
+Pass elements of transform.F in order [a0, a1, ...], where ai multiplies X**(q**i). evaluate(coeffs) requires exactly n = 2**r entries. Use transform.F(0) for missing terms and to pad the list. `brute_force_evaluate(coeffs)` sums over the supplied coefficients and does not check their count. Both methods return values in the order of `transform.points`.
 
 This example sets up $f(X)=X^2$ at eight points and checks the FFT result against the known formula and direct evaluation.
 
