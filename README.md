@@ -25,7 +25,7 @@ The same run times each evaluation call once using `time.time()`, with the FFT f
 | `Brute force time` | Elapsed seconds for one call to `brute_force_evaluate(coeffs)`. For each point $\alpha$ and coefficient $a_i$, it computes $a_i\alpha^{q^i}$ directly and sums the terms in the working field. |
 | `Speedup` | Brute force time divided by FFT time. For example, `2.00x` means the FFT call took half as long in that run. |
 
-There are no warm-ups, repeated trials, or CSV output. First-call overhead can affect the timings. The $2^{128}$ -element working field and repeated exponentiation may make the default run slow. This README was checked against the source. The benchmark and the example below were not run, so runtime, speedup, and successful verification are unconfirmed.
+There are no warm-ups, repeated trials, or CSV output. First-call overhead can affect the timings. 
 
 ## Evaluate your own polynomial
 
