@@ -50,20 +50,7 @@ The same run times each evaluation call once using `time.time()`, with the FFT f
 | `Brute force time` | Elapsed seconds for one call to `brute_force_evaluate(coeffs)`. For each point $\alpha$ and coefficient $a_i$, it computes $a_i\alpha^{q^i}$ directly and sums the terms in the working field. |
 | `Speedup` | Brute force time divided by FFT time. For example, `2.00x` means the FFT call took half as long in that run. |
 
-There are no warm-ups, repeated trials, or CSV output. First-call overhead can affect the timings. Arithmetic in the working field `GF(2^128)` and repeated exponentiation may make the default run slow. In the verified run, all 128 evaluations matched. The eight-point example passed both assertions. Timings and speedup vary by run and machine.
-
-## Evaluate your own polynomial
-
-`LinearizedPolynomialFFT(q, m, r)` uses $q$ as the base field size, $m$ as the extension degree, and a nonnegative integer $r$ to set $n=2^r$. Use a positive integer $m$ with $n\le m$ and $n\mid m$. The constructor explicitly checks both conditions. The mathematical parameter $q$ is a prime power. The constructor delegates field construction to `galois` using `galois.primitive_poly(q, m)`. Compatibility with non-prime values of $q$ is unverified.
-
-Supply coefficients in increasing order of $q$-degree as elements of `transform.F`. Pad unused coefficients with field zeros. `evaluate(coeffs)` requires exactly $n$ coefficients. `brute_force_evaluate(coeffs)` sums over the supplied coefficients and does not check their count. Both methods return values in the order of `transform.points`.
-
-This example sets up $f(X)=X^2$ at eight points and checks the FFT result against the known formula and direct evaluation.
-
-```python
-from qFFT import LinearizedPolynomialFFT
-
-transform = LinearizedPolynomialFFT(q=2, m=16, r=3)
+There are no warm-ups, repeated trials, or CSV output. First-call overhead can affect the timings. 
 F = transform.F
 coeffs = [F(0), F(1)] + [F(0)] * (transform.n - 2)
 values = transform.evaluate(coeffs)
