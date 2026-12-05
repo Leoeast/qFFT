@@ -4,9 +4,31 @@ pip install galois
 """
 
 import galois
-import random
 import time
-import math
+
+class _BinaryLinearMap:
+    """Apply a GF(2)-linear map using the images of polynomial-basis bits."""
+
+    def __init__(self, images):
+        self.images = tuple(images)
+        tables = []
+        for start in range(0, len(self.images), 8):
+            table = [0]
+            for image in self.images[start:start + 8]:
+                table += [value ^ image for value in table]
+            tables.append(table)
+        self.tables = tuple(tables)
+
+    def apply(self, value):
+        result = 0
+        for table in self.tables:
+            result ^= table[value & 255]
+            value >>= 8
+        return result
+
+    def compose_with_self(self):
+        return _BinaryLinearMap(self.apply(image) for image in self.images)
+
 
 class LinearizedPolynomialFFT:
     """
@@ -25,6 +47,7 @@ class LinearizedPolynomialFFT:
         self.m = m
         self.r = r
         self.n = 1 << r                     # 2^r
+        self._binary_levels = None
         
         # Check divisibility condition
         if self.n > m:
@@ -35,24 +58,38 @@ class LinearizedPolynomialFFT:
         # Construct the working field
         print(f"Constructing working field GF({q}^{m})...")
         
-        self.F = galois.GF(q**m, irreducible_poly=galois.primitive_poly(q, m), repr='int')
+        started = time.perf_counter()
+        if m == 1:
+            self.F = galois.GF(q, repr='int')
+        else:
+            polynomial = galois.primitive_poly(q, m)
+            print(f"Primitive polynomial: {time.perf_counter() - started:.3f}s")
+            started = time.perf_counter()
+            self.F = galois.GF(q**m, irreducible_poly=polynomial, repr='int')
+        print(f"Field construction: {time.perf_counter() - started:.3f}s")
       
 
         print(f"Working field F_{{q^{m}}} constructed, size: {self.F.order}")
         
+        self._binary_modulus = int(self.F.irreducible_poly) if q == 2 else None
+
         # Generate λ list
         print("Generating λ list...")
+        started = time.perf_counter()
         self.lambdas = self._generate_lambdas()
+        print(f"Lambda generation: {time.perf_counter() - started:.3f}s")
         
         # Generate evaluation point set
         print("Generating evaluation point set...")
+        started = time.perf_counter()
         self.points = self._generate_points()
+        print(f"Point generation: {time.perf_counter() - started:.3f}s")
         
         print(f"Initialization complete, n={self.n}, r={self.r}")
 
     def _generate_lambdas(self):
         """
-        Generate λ elements satisfying λ_l ∈ F_{q^{2^l}} \ F_{q^{2^{l-1}}}
+        Generate each λ in its tower field and outside the previous subfield.
         """
         lambdas = []
         
@@ -81,7 +118,8 @@ class LinearizedPolynomialFFT:
                 generator = generator ** 2
             
             lambdas.append(generator)
-            print(f"  λ_{l} generated successfully, order: {generator.multiplicative_order()}")
+            # A primitive element raised to this exponent has order q_exp - 1.
+            print(f"  λ_{l} generated successfully, order: {q_exp - 1}")
         
         return lambdas  # Order: λ_1, λ_2, ..., λ_r
 
@@ -106,110 +144,162 @@ class LinearizedPolynomialFFT:
         if len(coeffs) != self.n:
             raise ValueError(f"Number of coefficients should be {self.n}")
         
-        # Recursive FFT call
-        return self._fft(coeffs, self.lambdas, self.q, self.m)
+        if self.q == 2 and self.r > 0:
+            return self._fft_binary(coeffs)
+        return self._fft_iterative(coeffs)
 
-    def _fft(self, coeffs, lambdas, q, m):
-        """
-        Recursive FFT algorithm
-        coeffs: Coefficient list for the current layer
-        lambdas: List of λ values to be used from this layer onward
-        q: Current field's q
-        m: Current field's exponent
-        """
-        n = len(coeffs)
-        
-        if n == 1:
-            return [coeffs[0]]
-        
-        half = n // 2
-        lam = lambdas[0]  # Current layer's λ
-        
-        # Split coefficients
-        f_even = coeffs[0::2]   # Even indices: f_0, f_2, f_4, ...
-        f_odd = coeffs[1::2]    # Odd indices: f_1, f_3, f_5, ...
-        
-        # Transform the odd part: f_odd[i] becomes f_odd[i]^{q^{m-1}}
-        f_odd_transformed = [c ** (q ** (m - 1)) for c in f_odd]
-        
-        # Recursive calls (note: the next layer's field is F_{q^2}^{m/2})
-        # According to the paper, q becomes q^2, m becomes m/2
-        y_even = self._fft(f_even, lambdas[1:], q**2, m//2)
-        y_odd = self._fft(f_odd_transformed, lambdas[1:], q**2, m//2)
-        
-        # Combine results
-        result = []
-        lam_q = lam ** q
-        
-        for i in range(half):
-            # According to the paper's formula
-            result.append(y_even[i] + (y_odd[i] ** q))
-            result.append(lam * y_even[i] + lam_q * (y_odd[i] ** q))
-        
-        return result
+    def _binary_times_x(self, value):
+        shifted = value << 1
+        if shifted >> self.m:
+            return shifted ^ self._binary_modulus
+        return shifted
+
+    def _binary_multiplication_map(self, constant):
+        # The images are constant * x**i, reduced modulo the field polynomial.
+        images = []
+        for _ in range(self.m):
+            images.append(constant)
+            constant = self._binary_times_x(constant)
+        return _BinaryLinearMap(images)
+
+    def _binary_square_map(self):
+        images = []
+        image = 1
+        for _ in range(self.m):
+            images.append(image)
+            image = self._binary_times_x(self._binary_times_x(image))
+        return _BinaryLinearMap(images)
+
+    def _build_binary_levels(self):
+        forward = self._binary_square_map()
+
+        # The inverse of squaring maps x to x**(2**(m-1)).
+        root_x = 2
+        for _ in range(self.m - 1):
+            root_x = forward.apply(root_x)
+        inverse_images = []
+        even_image, odd_image = 1, root_x
+        for _ in range(self.m // 2):
+            inverse_images.extend((even_image, odd_image))
+            even_image, odd_image = self._binary_times_x(even_image), self._binary_times_x(odd_image)
+        inverse = _BinaryLinearMap(inverse_images)
+
+        levels = []
+        for index, lam in enumerate(self.lambdas):
+            lam = int(lam)
+            levels.append((
+                forward,
+                inverse,
+                self._binary_multiplication_map(lam),
+                self._binary_multiplication_map(forward.apply(lam)),
+            ))
+            if index + 1 < self.r:
+                # The Frobenius exponent doubles at each FFT level.
+                forward = forward.compose_with_self()
+                inverse = inverse.compose_with_self()
+        return tuple(levels)
+
+    def _fft_binary(self, coeffs):
+        if self._binary_levels is None:
+            self._binary_levels = self._build_binary_levels()
+
+        blocks = [[int(coeff) for coeff in coeffs]]
+        for _, inverse, _, _ in self._binary_levels:
+            children = []
+            for block in blocks:
+                children.append(block[0::2])
+                children.append([inverse.apply(c) for c in block[1::2]])
+            blocks = children
+
+        for forward, _, mul_lam, mul_lam_q in reversed(self._binary_levels):
+            parents = []
+            for even, odd in zip(blocks[0::2], blocks[1::2]):
+                merged = []
+                for even_value, odd_value in zip(even, odd):
+                    odd_q = forward.apply(odd_value)
+                    merged.append(even_value ^ odd_q)
+                    merged.append(mul_lam.apply(even_value) ^ mul_lam_q.apply(odd_q))
+                parents.append(merged)
+            blocks = parents
+        return list(self.F(blocks[0]))
+
+    def _fft_iterative(self, coeffs):
+        blocks = [coeffs]
+        levels = []
+        q, m = self.q, self.m
+        for lam in self.lambdas:
+            levels.append((q, lam))
+            inverse_exponent = q ** (m - 1)
+            children = []
+            for block in blocks:
+                children.append(block[0::2])
+                children.append([c ** inverse_exponent for c in block[1::2]])
+            blocks = children
+            q, m = q ** 2, m // 2
+
+        for q, lam in reversed(levels):
+            lam_q = lam ** q
+            parents = []
+            for even, odd in zip(blocks[0::2], blocks[1::2]):
+                merged = []
+                for even_value, odd_value in zip(even, odd):
+                    odd_q = odd_value ** q
+                    merged.append(even_value + odd_q)
+                    merged.append(lam * even_value + lam_q * odd_q)
+                parents.append(merged)
+            blocks = parents
+        return blocks[0]
+
+    def direct_evaluate(self, coeffs):
+        """Evaluate the polynomial term by term using binary-field tables."""
+        if self.q != 2:
+            return self.brute_force_evaluate(coeffs)
+
+        coeffs = [int(coeff) for coeff in coeffs]
+        square = self._binary_square_map().apply
+        powers = [int(point) for point in self.points]
+        values = [0] * len(powers)
+        for index, coeff in enumerate(coeffs):
+            if index:
+                powers = [square(power) for power in powers]
+            if coeff:
+                multiply = self._binary_multiplication_map(coeff).apply
+                values = [value ^ multiply(power) for value, power in zip(values, powers)]
+        return list(self.F(values))
 
     def brute_force_evaluate(self, coeffs):
-        """
-        Brute force evaluation for verification
-        """
+        """Evaluate directly, reusing successive q-th powers at each point."""
         results = []
         for alpha in self.points:
             value = self.F(0)
+            power = alpha
             for i, coeff in enumerate(coeffs):
-                value += coeff * (alpha ** (self.q ** i))
+                if i > 0:
+                    power = power ** self.q
+                value += coeff * power
             results.append(value)
         return results
 
 
-# ------------------- Test Code -------------------
 if __name__ == "__main__":
-    # Test case
-    print("="*60)
-    print("Test Case 1: q=2, m=128, r=7 (n=128)")
-    print("="*60)
-    
-    q, m, r = 2, 128, 7
-    try:
-        fft_tool = LinearizedPolynomialFFT(q, m, r)
-        print(f"Evaluation point set: {fft_tool.points}")
-        print(f"λ list (λ_1,...,λ_{r}): {fft_tool.lambdas}")
-        
-        # Randomly generate polynomial coefficients
-        n = fft_tool.n
-        coeffs = [fft_tool.F.Random() for _ in range(n)]
-        print(f"\nOriginal coefficients: {coeffs}")
-        
-        # FFT evaluation
-        import time
-        start = time.time()
-        evals_fft = fft_tool.evaluate(coeffs)
-        fft_time = time.time() - start
-        
-        # Brute force evaluation
-        start = time.time()
-        evals_brute = fft_tool.brute_force_evaluate(coeffs)
-        brute_time = time.time() - start
-        
-        print(f"\nFFT time: {fft_time:.6f}s")
-        print(f"Brute force time: {brute_time:.6f}s")
-        print(f"Speedup: {brute_time/fft_time:.2f}x")
-        
-        # Verify results
-        print("\nVerification results:")
-        all_correct = True
-        for i, (fft_val, brute_val) in enumerate(zip(evals_fft, evals_brute)):
-            if fft_val != brute_val:
-                print(f"  Point {i}: FFT={fft_val}, Brute={brute_val} ❌")
-                all_correct = False
-            elif i < 5:  # Print only first 5
-                print(f"  Point {i}: {fft_val} ✅")
-        
-        if all_correct:
-            print("\n✅ All results verified correctly!")
-        else:
-            print("\n❌ Errors found in results")
-            
-    except Exception as e:
-        print(f"Error: {e}")
-        import traceback
-        traceback.print_exc()
+    q, m, r = 2, 1024, 10
+    print(f"Test case: q={q}, m={m}, r={r} (n={1 << r})")
+    fft_tool = LinearizedPolynomialFFT(q, m, r)
+    coeffs = list(fft_tool.F.Random(fft_tool.n, seed=1))
+
+    print("Running FFT (including FFT-specific precomputation)...")
+    start = time.perf_counter()
+    evals_fft = fft_tool.evaluate(coeffs)
+    fft_time = time.perf_counter() - start
+    print(f"FFT time: {fft_time:.6f}s")
+
+    print("Running optimized direct evaluation (including direct-specific precomputation)...")
+    start = time.perf_counter()
+    evals_brute = fft_tool.direct_evaluate(coeffs)
+    brute_time = time.perf_counter() - start
+    print(f"Optimized direct time: {brute_time:.6f}s")
+    print(f"Speedup: {brute_time / fft_time:.2f}x")
+
+    if evals_fft != evals_brute:
+        raise RuntimeError("FFT and direct evaluation returned different results.")
+    print(f"All {len(evals_fft)} results verified correctly!")
